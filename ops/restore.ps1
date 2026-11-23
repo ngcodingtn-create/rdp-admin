@@ -51,11 +51,18 @@ if ($UseImage) {
   $img = "$Vm-moved-$(Stamp)"
   $kind = if ($Source -match "/snapshots/") { "--source-snapshot" } elseif ($Source -match "/images/") { "--source-image-uri" } else { "--source-disk" }
   $srcArg = if ($kind -eq "--source-image-uri") { "https://www.googleapis.com/compute/v1/$Source" } else { $Source }
-  # --async + polling: gcloud's own wait can give up on a copy this long.
-  G compute images create $img "$kind=$srcArg" --force --family=$Family --storage-location=$StorageLocation `
-    --guest-os-features=$($bp.disk.guestOsFeatures -join ',') --description="Moved from $Source" --async | Out-Null
-  do { Start-Sleep 30; $st = (GJson compute images describe $img).status; Write-Host "  image $st" } while ($st -eq "PENDING")
-  if ($st -ne "READY") { throw "Image copy ended as $st" }
+  # gcloud has no --async for image copies and its own wait can give up on a copy this long, so start it
+  # in a separate process and poll the image status instead (the copy continues server-side either way).
+  $copyArgs = @("compute", "images", "create", $img, "$kind=$srcArg", "--force", "--family=$Family",
+    "--storage-location=$StorageLocation", "--guest-os-features=$($bp.disk.guestOsFeatures -join ',')")
+  Start-Process -FilePath $gcloud -ArgumentList $copyArgs -WindowStyle Hidden | Out-Null
+  $deadline = (Get-Date).AddHours(2)
+  do {
+    Start-Sleep 30
+    $st = (GTry compute images describe $img --format="value(status)")
+    Write-Host "  image $(if ($st) { $st } else { 'starting' })"
+  } until ($st -eq "READY" -or $st -eq "FAILED" -or (Get-Date) -gt $deadline)
+  if ($st -ne "READY") { throw "Image copy ended as '$st'" }
 }
 $lic = (GJson compute images describe $img).licenses
 Write-Host "Image $img ready (Windows license: $(if ($lic) { ($lic | ForEach-Object { $_.Split('/')[-1] }) -join ', ' } else { 'MISSING' }))"
