@@ -20,6 +20,7 @@ param(
   [string]$Zone,
   [string]$MachineType,
   [string]$UseImage,      # an image already copied into -Project by an earlier run: skip the copy
+  [switch]$Fresh,         # no disk to copy: a brand-new Windows Server 2022 that installs Node, Git, gh, Claude Code
   [switch]$SkipWebsite
 )
 
@@ -44,7 +45,9 @@ $siteSa = "rdp-website@$Project.iam.gserviceaccount.com"
 Step "APIs"
 G services enable compute.googleapis.com iam.googleapis.com cloudresourcemanager.googleapis.com | Out-Null
 
-if ($UseImage) {
+if ($Fresh) {
+  $img = $null
+} elseif ($UseImage) {
   $img = $UseImage
 } else {
   Step "Copying the disk into $Project as a bootable image (10-30 min for 250 GB)"
@@ -64,8 +67,10 @@ if ($UseImage) {
   } until ($st -eq "READY" -or $st -eq "FAILED" -or (Get-Date) -gt $deadline)
   if ($st -ne "READY") { throw "Image copy ended as '$st'" }
 }
-$lic = (GJson compute images describe $img).licenses
-Write-Host "Image $img ready (Windows license: $(if ($lic) { ($lic | ForEach-Object { $_.Split('/')[-1] }) -join ', ' } else { 'MISSING' }))"
+if ($img) {
+  $lic = (GJson compute images describe $img).licenses
+  Write-Host "Image $img ready (Windows license: $(if ($lic) { ($lic | ForEach-Object { $_.Split('/')[-1] }) -join ', ' } else { 'MISSING' }))"
+}
 
 Step "Service accounts and roles"
 foreach ($sa in @(@("rdp-vm-self", "RDP VM (suspends itself)"), @("rdp-website", "RDP website"))) {
@@ -91,11 +96,15 @@ if (GOk compute firewall-rules describe default-allow-rdp) { G compute firewall-
 
 Step "Creating VM $Vm ($MachineType) in $Zone"
 $repo = Split-Path $PSScriptRoot
-G compute instances create $Vm --zone=$Zone --machine-type=$MachineType --image=$img `
+$imageArgs = if ($Fresh) { @("--image-family=windows-2022", "--image-project=windows-cloud") } else { @("--image=$img") }
+$fromFile = "windows-startup-script-ps1=$repo\vm\startup.ps1,rdp-unlock-watcher=$repo\vm\unlock-watcher.ps1"
+# A fresh Windows runs the specialize script once during setup: it installs the dev tools.
+if ($Fresh) { $fromFile += ",sysprep-specialize-script-ps1=$repo\vm\install-dev-tools.ps1" }
+G compute instances create $Vm --zone=$Zone --machine-type=$MachineType @imageArgs `
   --boot-disk-size="$($bp.disk.sizeGb)GB" --boot-disk-type=$($bp.disk.type) --tags=rdp `
   --service-account=$vmSa --scopes=cloud-platform `
   --metadata="enable-guest-attributes=TRUE,rdp-port=$($bp.rdpPort),rdp-unlock=init" `
-  --metadata-from-file="windows-startup-script-ps1=$repo\vm\startup.ps1,rdp-unlock-watcher=$repo\vm\unlock-watcher.ps1" | Out-Null
+  --metadata-from-file=$fromFile | Out-Null
 
 Step "Permissions on the VM"
 G compute instances add-iam-policy-binding $Vm --zone=$Zone --member="serviceAccount:$vmSa" --role="projects/$Project/roles/rdpSelfSuspend" | Out-Null
