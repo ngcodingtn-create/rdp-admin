@@ -12,10 +12,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@vercel/oidc": "4.0.4",
+    "@vercel/oidc": "4.0.9",
     "google-auth-library": "11.3.1",
     "jose": "6.2.13",
-    "next": "16.4.3",
+    "next": "16.5.1",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "server-only": "^0.0.1"
