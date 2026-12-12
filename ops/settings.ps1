@@ -1,12 +1,11 @@
-# Shared settings for the backup / restore scripts. Override any of them with environment variables,
+# Shared settings for the ops scripts. Override any of them with environment variables,
 # e.g.  $env:RDP_PROJECT = "my-new-project"  before running a script.
 
-$Project = if ($env:RDP_PROJECT) { $env:RDP_PROJECT } else { "project-365a3952-715f-46f5-ba8" }
+$Project = if ($env:RDP_PROJECT) { $env:RDP_PROJECT } else { "project-96235d38-8b8d-4128-838" }
 $Zone    = if ($env:RDP_ZONE)    { $env:RDP_ZONE }    else { "europe-west1-b" }
 $Vm      = if ($env:RDP_VM)      { $env:RDP_VM }      else { "rdp-desktop" }
 $Region  = $Zone -replace '-[a-z]$', ''
 $StorageLocation = "eu"                     # multi-region for snapshots/images: survives a regional outage
-$Bucket  = "gs://$Project-rdp-backup"       # file-level backups (your folders), never the Windows system
 $Family  = "rdp-desktop"                    # image family: "latest bootable copy" = newest image in it
 $BlueprintPath = Join-Path $PSScriptRoot "..\infra\rdp-desktop.json"
 

@@ -1,7 +1,7 @@
 <#
   Writes infra\rdp-desktop.json: everything needed to rebuild the cloud desktop in another project,
   read live from Google Cloud. No secrets (no keys, passwords or Windows key material), so it is
-  safe to commit. restore.ps1 reads it. backup.ps1 runs this automatically.
+  safe to commit. restore.ps1 reads it.
 #>
 . "$PSScriptRoot\settings.ps1"
 $ErrorActionPreference = "Stop"

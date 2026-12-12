@@ -51,6 +51,21 @@ try {
   Log "Claude Code: $(& "C:\Program Files\nodejs\claude.cmd" --version 2>&1)"
 } catch { Log "Claude Code FAILED: $($_.Exception.Message)" }
 
+# Desktop setup (vm\setup-windows.ps1): restore.ps1 -Fresh puts it and its helper files in metadata.
+# Run in a child process: it stops on its first error, and that must not stop this script.
+try {
+  $md = "http://metadata.google.internal/computeMetadata/v1/instance/attributes"
+  $files = @{ "rdp-setup-windows" = "setup-windows.ps1"; "rdp-autosuspend" = "autosuspend.ps1";
+              "rdp-overnight" = "overnight.ps1"; "rdp-prompt-example" = "PROMPT.example.md" }
+  foreach ($k in $files.Keys) {
+    $body = Invoke-RestMethod -Headers @{ "Metadata-Flavor" = "Google" } "$md/$k"
+    Set-Content -Path "C:\setup\$($files[$k])" -Value $body -Encoding UTF8
+  }
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\setup\setup-windows.ps1 2>&1 |
+    ForEach-Object { Log "setup: $_" }
+  Log "desktop setup finished (exit $LASTEXITCODE)"
+} catch { Log "desktop setup FAILED: $($_.Exception.Message)" }
+
 # A note on the shared Desktop for whoever signs in first.
 @"
 Installed at first boot (see C:\setup\install-dev-tools.log):

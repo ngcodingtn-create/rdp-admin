@@ -21,6 +21,7 @@ param(
   [string]$MachineType,
   [string]$UseImage,      # an image already copied into -Project by an earlier run: skip the copy
   [switch]$Fresh,         # no disk to copy: a brand-new Windows Server 2022 that installs Node, Git, gh, Claude Code
+  [int]$DiskGb,           # boot disk size; default from the blueprint (can't be smaller than the copied disk)
   [switch]$SkipWebsite
 )
 
@@ -32,6 +33,7 @@ $ErrorActionPreference = "Stop"
 $bp =Get-Content $BlueprintPath -Raw | ConvertFrom-Json
 if (-not $Zone) { $Zone = $bp.zone }
 if (-not $MachineType) { $MachineType = $bp.machineType }
+if (-not $DiskGb) { $DiskGb = $bp.disk.sizeGb }
 if (-not $Source) { $Source = "projects/$($bp.project)/zones/$($bp.zone)/disks/$($bp.disk.name)" }
 $Region = $Zone -replace '-[a-z]$', ''
 $Vm = $bp.vm
@@ -98,10 +100,15 @@ Step "Creating VM $Vm ($MachineType) in $Zone"
 $repo = Split-Path $PSScriptRoot
 $imageArgs = if ($Fresh) { @("--image-family=windows-2022", "--image-project=windows-cloud") } else { @("--image=$img") }
 $fromFile = "windows-startup-script-ps1=$repo\vm\startup.ps1,rdp-unlock-watcher=$repo\vm\unlock-watcher.ps1"
-# A fresh Windows runs the specialize script once during setup: it installs the dev tools.
-if ($Fresh) { $fromFile += ",sysprep-specialize-script-ps1=$repo\vm\install-dev-tools.ps1" }
+# A fresh Windows runs the specialize script once during setup: it installs the dev tools and applies
+# vm\setup-windows.ps1 (suspend support, sessions never log off, auto-suspend), read from these metadata keys.
+if ($Fresh) {
+  $fromFile += ",sysprep-specialize-script-ps1=$repo\vm\install-dev-tools.ps1" +
+    ",rdp-setup-windows=$repo\vm\setup-windows.ps1,rdp-autosuspend=$repo\vm\autosuspend.ps1" +
+    ",rdp-overnight=$repo\vm\overnight.ps1,rdp-prompt-example=$repo\vm\PROMPT.example.md"
+}
 G compute instances create $Vm --zone=$Zone --machine-type=$MachineType @imageArgs `
-  --boot-disk-size="$($bp.disk.sizeGb)GB" --boot-disk-type=$($bp.disk.type) --tags=rdp `
+  --boot-disk-size="${DiskGb}GB" --boot-disk-type=$($bp.disk.type) --tags=rdp `
   --service-account=$vmSa --scopes=cloud-platform `
   --metadata="enable-guest-attributes=TRUE,rdp-port=$($bp.rdpPort),rdp-unlock=init" `
   --metadata-from-file=$fromFile | Out-Null
@@ -110,19 +117,6 @@ Step "Permissions on the VM"
 G compute instances add-iam-policy-binding $Vm --zone=$Zone --member="serviceAccount:$vmSa" --role="projects/$Project/roles/rdpSelfSuspend" | Out-Null
 G compute instances add-iam-policy-binding $Vm --zone=$Zone --member="serviceAccount:$siteSa" --role="projects/$Project/roles/rdpControl" | Out-Null
 G iam service-accounts add-iam-policy-binding $vmSa --member="serviceAccount:$siteSa" --role=roles/iam.serviceAccountUser | Out-Null
-# The website's Backups card lists snapshots/images and can take a snapshot ("Back up now").
-$backupPerms = "compute.snapshots.list,compute.snapshots.get,compute.snapshots.create,compute.snapshots.setLabels,compute.disks.createSnapshot,compute.images.list,compute.images.get"
-if (-not (GOk iam roles describe rdpBackup --project=$Project)) {
-  G iam roles create rdpBackup --project=$Project --title=rdpBackup --permissions=$backupPerms | Out-Null
-}
-G projects add-iam-policy-binding $Project --member="serviceAccount:$siteSa" --role="projects/$Project/roles/rdpBackup" --condition=None | Out-Null
-
-Step "Daily snapshots (kept 7 days)"
-if (-not (GOk compute resource-policies describe rdp-daily --region=$Region)) {
-  G compute resource-policies create snapshot-schedule rdp-daily --region=$Region --max-retention-days=7 `
-    --start-time=03:00 --daily-schedule --on-source-disk-delete=keep-auto-snapshots --storage-location=$StorageLocation | Out-Null
-}
-G compute disks add-resource-policies $Vm --resource-policies=rdp-daily --zone=$Zone | Out-Null
 
 $ip = (GJson compute instances describe $Vm --zone=$Zone).networkInterfaces[0].accessConfigs[0].natIP
 
@@ -131,5 +125,10 @@ if (-not $SkipWebsite) {
 }
 
 Write-Host "`nDone. $Vm is running in $Project at ${ip}:$($bp.rdpPort) (first boot takes 2-3 minutes)." -ForegroundColor Green
-Write-Host "Sign in with the same Windows user and password as before."
+if ($Fresh) {
+  Write-Host "Fresh Windows: once it has booted (~5-10 min, dev tools install first), create your user with:"
+  Write-Host "  gcloud compute reset-windows-password $Vm --zone=$Zone --project=$Project --user=YOURNAME"
+} else {
+  Write-Host "Sign in with the same Windows user and password as before."
+}
 Write-Host "Then set `$env:RDP_PROJECT = '$Project' (or edit ops\settings.ps1 and pc\rdp.ps1) and run .\ops\export-blueprint.ps1."

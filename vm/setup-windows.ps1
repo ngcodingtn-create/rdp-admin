@@ -48,7 +48,8 @@ Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyConti
 Step "Sound: enable Windows Audio (disabled by default on Server)"
 Set-Service -Name Audiosrv -StartupType Automatic
 Set-Service -Name AudioEndpointBuilder -StartupType Automatic
-Start-Service -Name AudioEndpointBuilder, Audiosrv
+# Not fatal: during a fresh VM's first-boot setup audio may not start yet; it starts at the next boot.
+Start-Service -Name AudioEndpointBuilder, Audiosrv -ErrorAction Continue
 
 Step "Desktop feel: full visual effects, no Server Manager at sign-in"
 Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" "VisualFXSetting" 1  # best appearance

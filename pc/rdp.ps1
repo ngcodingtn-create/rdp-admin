@@ -8,7 +8,7 @@
 #>
 param([ValidateSet("open", "close", "status", "shutdown")][string]$Command = "status")
 
-$Project = "project-365a3952-715f-46f5-ba8"
+$Project = "project-96235d38-8b8d-4128-838"
 $Zone = "europe-west1-b"
 $Vm = "rdp-desktop"
 $User = if ($env:RDP_USER) { $env:RDP_USER } else { "ngcoding" }   # Windows user on the VM, pre-filled in the .rdp file
