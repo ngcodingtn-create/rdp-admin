@@ -1,0 +1,35 @@
+# VM Manager diagnostic: lists the processes using the most CPU on the desktop. The result comes back
+# in the policy's compliance report (enforcementOutput). Re-run by bumping the marker name.
+osPolicies:
+  - id: rdp-diag
+    mode: ENFORCEMENT
+    resourceGroups:
+      - resources:
+          - id: top-processes
+            exec:
+              validate:
+                interpreter: POWERSHELL
+                script: |
+                  if (Test-Path "C:\setup\rdp-diag-1.txt") { exit 100 } else { exit 101 }
+              enforce:
+                interpreter: POWERSHELL
+                outputFilePath: C:\setup\rdp-diag-1.txt
+                script: |
+                  $out = "C:\setup\rdp-diag-1.txt"
+                  $a = Get-Process | Select-Object Id, ProcessName, CPU
+                  Start-Sleep 10
+                  $b = Get-Process | Select-Object Id, ProcessName, CPU, WorkingSet64, StartTime
+                  $rows = foreach ($p in $b) { $o = $a | Where-Object Id -eq $p.Id; if ($o -and $p.CPU) { [pscustomobject]@{ Name = $p.ProcessName; Id = $p.Id; Cores = [math]::Round(($p.CPU - $o.CPU) / 10, 2); MB = [int]($p.WorkingSet64 / 1MB); Started = $(try { $p.StartTime.ToString('MM-dd HH:mm') } catch { '' }) } } }
+                  $top = $rows | Sort-Object Cores -Descending | Select-Object -First 15 | Format-Table -AutoSize | Out-String -Width 120
+                  $byName = $rows | Group-Object Name | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Count = $_.Count; Cores = [math]::Round(($_.Group | Measure-Object Cores -Sum).Sum, 2) } } | Sort-Object Cores -Descending | Select-Object -First 10 | Format-Table -AutoSize | Out-String -Width 120
+                  $cmd = Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'node.exe','python.exe','powershell.exe','ffmpeg.exe' } | Select-Object -First 25 | ForEach-Object { "{0} {1}: {2}" -f $_.ProcessId, $_.Name, ($_.CommandLine -replace '\s+', ' ').Substring(0, [Math]::Min(160, ($_.CommandLine -replace '\s+', ' ').Length)) }
+                  Set-Content $out ("TOP PROCESSES (cores used over 10 s)`n" + $top + "`nBY NAME`n" + $byName + "`nCOMMAND LINES`n" + ($cmd -join "`n"))
+                  exit 100
+instanceFilter:
+  inclusionLabels:
+    - labels:
+        rdp-tune: "yes"
+rollout:
+  disruptionBudget:
+    fixed: 1
+  minWaitDuration: 0s

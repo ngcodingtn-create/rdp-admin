@@ -1,0 +1,36 @@
+# VM Manager (OS Config) policy: grows C: into any free space after a disk resize, with no reboot.
+# The result (C: size before and after) comes back in the policy's compliance report.
+#   gcloud compute os-config os-policy-assignments create extend-c --location=ZONE --file=ops/extend-c-policy.yaml
+osPolicies:
+  - id: extend-c
+    mode: ENFORCEMENT
+    resourceGroups:
+      - resources:
+          - id: grow-c-drive
+            exec:
+              validate:
+                interpreter: POWERSHELL
+                script: |
+                  Update-HostStorageCache
+                  $max = (Get-PartitionSupportedSize -DriveLetter C).SizeMax
+                  if (($max - (Get-Partition -DriveLetter C).Size) -lt 1GB) { exit 100 } else { exit 101 }
+              enforce:
+                interpreter: POWERSHELL
+                outputFilePath: C:\setup\extend-c.txt
+                script: |
+                  New-Item -ItemType Directory -Force -Path C:\setup | Out-Null
+                  $before = [math]::Round((Get-Partition -DriveLetter C).Size / 1GB)
+                  Update-HostStorageCache
+                  $max = (Get-PartitionSupportedSize -DriveLetter C).SizeMax
+                  Resize-Partition -DriveLetter C -Size $max
+                  $v = Get-Volume -DriveLetter C
+                  Set-Content C:\setup\extend-c.txt ("C: was {0} GB, now {1} GB, free {2} GB" -f $before, [math]::Round($v.Size / 1GB), [math]::Round($v.SizeRemaining / 1GB))
+                  exit 100
+instanceFilter:
+  inclusionLabels:
+    - labels:
+        rdp-tune: "yes"
+rollout:
+  disruptionBudget:
+    fixed: 1
+  minWaitDuration: 0s

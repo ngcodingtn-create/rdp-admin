@@ -1,0 +1,34 @@
+# VM Manager (OS Config) policy: runs vm/setup-windows.ps1 and vm/tune-for-claude.ps1 once on the desktop,
+# as SYSTEM, without a reboot or touching the signed-in session. Applied with:
+#   gcloud compute os-config os-policy-assignments create rdp-tune --location=europe-west1-b --file=ops/tune-policy.yaml
+osPolicies:
+  - id: rdp-tune
+    mode: ENFORCEMENT
+    resourceGroups:
+      - resources:
+          - id: run-tuning-scripts
+            exec:
+              validate:
+                interpreter: POWERSHELL
+                script: |
+                  if (Test-Path "C:\setup\rdp-tuned-v1.txt") { exit 100 } else { exit 101 }
+              enforce:
+                interpreter: POWERSHELL
+                script: |
+                  $ErrorActionPreference = "Continue"
+                  $log = "C:\setup\rdp-tune.log"
+                  New-Item -ItemType Directory -Force -Path C:\setup | Out-Null
+                  $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine")
+                  if (Test-Path C:\setup\rdp-admin) { git -C C:\setup\rdp-admin pull *>> $log } else { git clone https://github.com/ngcodingtn-create/rdp-admin C:\setup\rdp-admin *>> $log }
+                  powershell -NoProfile -ExecutionPolicy Bypass -File C:\setup\rdp-admin\vm\setup-windows.ps1 *>> $log
+                  powershell -NoProfile -ExecutionPolicy Bypass -File C:\setup\rdp-admin\vm\tune-for-claude.ps1 -WorkDir "C:\Users\ngcoding\Desktop" *>> $log
+                  Set-Content "C:\setup\rdp-tuned-v1.txt" (Get-Date).ToString("s")
+                  exit 100
+instanceFilter:
+  inclusionLabels:
+    - labels:
+        rdp-tune: "yes"
+rollout:
+  disruptionBudget:
+    fixed: 1
+  minWaitDuration: 0s
